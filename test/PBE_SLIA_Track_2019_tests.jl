@@ -110,6 +110,17 @@ end
     @test SLIA.substr_cvc("é🙂a", 1, 1) == "🙂"
     @test SLIA.substr_cvc("é🙂a", 1, typemax(Int)) == "🙂a"
     @test SLIA.substr_cvc("é🙂a", 1, -1) == SLIA.substr_cvc("é🙂a", 1, 0) == ""
+    @test SLIA.substr_cvc("é🙂a", -1, 2) == SLIA.substr_cvc("é🙂a", typemin(Int), typemax(Int)) == ""
+    @test SLIA.substr_cvc("é🙂a", 3, 1) == SLIA.substr_cvc("é🙂a", 4, 1) == SLIA.substr_cvc("", 0, 1) == ""
+    @test SLIA.substr_cvc("é🙂a", 2, 1) == "a"
+    @test SLIA.substr_cvc("é🙂a", 0, 3) == SLIA.substr_cvc("é🙂a", 0, 4) == "é🙂a"
+    @test SLIA.at_cvc("é🙂", typemax(Int)) == SLIA.at_cvc("", 0) == ""
+    @test SLIA.indexof_cvc("abab", "ab", 1) == 2
+    @test SLIA.indexof_cvc("abab", "b", typemin(Int)) == SLIA.indexof_cvc("abab", "b", typemax(Int)) == -1
+    @test SLIA.replace_cvc("abab", "ab", "") == "ab"
+    @test SLIA.replace_cvc("", "", "x") == "x"
+    @test SLIA.int_to_str_cvc(typemax(Int)) == "9223372036854775807"
+    @test SLIA.int_to_str_cvc(typemin(Int)) == ""
     @test SLIA.len_cvc("é🙂a") == 3
     @test SLIA.indexof_cvc("é🙂é🙂", "🙂", 2) == 3
     @test SLIA.indexof_cvc("é🙂é🙂", "é🙂", 0) == 0
@@ -122,12 +133,51 @@ end
     @test SLIA.int_to_str_cvc(0) == "0"
     @test SLIA.str_to_int_cvc("00042") == 42
     @test SLIA.str_to_int_cvc("000") == 0
-    @test SLIA.str_to_int_cvc("100000000000000000000") == big(10)^20
-    @test SLIA.int_to_str_cvc(big(10)^20) == "100000000000000000000"
+    @test SLIA.str_to_int_cvc("9223372036854775807") === typemax(Int64)
     for str in ("", "-1", "+1", " 1", "1 ", "1_2", "１")
         @test SLIA.str_to_int_cvc(str) == -1
         @test !SLIA.isdigit_cvc(str)
     end
     @test SLIA.isdigit_cvc("0")
     @test !SLIA.isdigit_cvc("12")
+end
+
+@testitem "SyGuS Int64 overflow throws" begin
+    import HerbBenchmarks.PBE_SLIA_Track_2019 as SLIA
+    import HerbGrammar: expr2csgrammar, expr2rulenode, grammar2symboltable
+    import HerbInterpret: execute_on_input, make_interpreter
+    import HerbSpecification: IOExample
+
+    # SMT-LIB integers are unbounded; here they are Int64, and a result that does not fit throws.
+    @test_throws OverflowError SLIA.str_to_int_cvc("9223372036854775808")
+    @test_throws OverflowError SLIA.str_to_int_cvc("100000000000000000000")
+    @test_throws OverflowError SLIA.:+(typemax(Int), 1)
+    @test_throws OverflowError SLIA.:-(typemin(Int), 1)
+    @test_throws OverflowError SLIA.:-(typemin(Int))
+    @test_throws OverflowError SLIA.:+(typemax(Int), 0, 1)
+    @test SLIA.:+(typemax(Int), -1, 1) == typemax(Int)
+    @test SLIA.:+(1, 2) === 3 && SLIA.:-(1, 2) === -1
+    @test SLIA.:+(1.5, 2) == 3.5    # non-integers fall back to Base
+
+    # The grammars' `+` and `-` resolve to the checked ones, in the symbol table and in the generated interpreter.
+    g = expr2csgrammar(quote
+        ntInt = _arg_1
+        ntInt = 1
+        ntInt = ntInt + ntInt
+        ntInt = ntInt - ntInt
+    end)
+    tab = grammar2symboltable(g, SLIA)
+    @test tab[:+] === SLIA.:+ && tab[:-] === SLIA.:-
+    max_in = Dict{Symbol,Any}(:_arg_1 => typemax(Int))
+    min_in = Dict{Symbol,Any}(:_arg_1 => typemin(Int))
+    @test_throws OverflowError execute_on_input(tab, :(_arg_1 + 1), max_in)
+    @test_throws OverflowError execute_on_input(tab, :(_arg_1 - 1), min_in)
+    @test execute_on_input(tab, :(_arg_1 - 1), max_in) == typemax(Int) - 1
+
+    interpret = make_interpreter(g; target_module=SLIA, cache_module=SLIA)
+    plus = expr2rulenode(:(_arg_1 + 1), g)
+    minus = expr2rulenode(:(_arg_1 - 1), g)
+    @test_throws OverflowError interpret(plus, [IOExample(max_in, 0)])
+    @test_throws OverflowError interpret(minus, [IOExample(min_in, 0)])
+    @test interpret(plus, [IOExample(Dict{Symbol,Any}(:_arg_1 => 41), 42)]) == [42]
 end

@@ -7,6 +7,17 @@ using HerbInterpret
 using RuntimeGeneratedFunctions
 RuntimeGeneratedFunctions.init(@__MODULE__)
 
+# Integers are Int64 (SMT-LIB's are unbounded). A result that does not fit throws an OverflowError instead of wrapping
+# around, so a program is never given a wrong value. These shadow Base's `+` and `-` in this module, before anything
+# else uses them. The grammars' `+` and `-` rules resolve to them (the symbol table and the generated interpreter look
+# names up in this module first), and so does every `+` and `-` in this module.
++(x::Integer, y::Integer) = Base.checked_add(x, y)
++(x::Integer, y::Integer, zs::Integer...) = foldl(Base.checked_add, zs; init=Base.checked_add(x, y))
+-(x::Integer, y::Integer) = Base.checked_sub(x, y)
+-(x::Integer) = Base.checked_neg(x)
++(xs...) = Base.:+(xs...)
+-(xs...) = Base.:-(xs...)
+
 include("data.jl")
 include("grammars.jl")
 

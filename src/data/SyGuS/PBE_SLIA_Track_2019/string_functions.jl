@@ -32,11 +32,12 @@ end
 len_cvc(str::String) = length(str)
 
 # Accept a nonempty sequence of ASCII digits, including leading zeros.
-# Invalid strings yield -1. SMT-LIB integers have no fixed size.
+# Invalid strings yield -1. A number too large for Int64 throws an OverflowError (see the `+` and `-` of this module).
 function str_to_int_cvc(str::String)
     (isempty(str) || !all(isdigit, str)) && return -1
-    value = tryparse(Int, str)
-    return value === nothing ? parse(BigInt, str) : value
+    value = tryparse(Int64, str)
+    value === nothing && throw(OverflowError("str_to_int_cvc: \"$str\" does not fit in Int64"))
+    return value
 end
 
 # Find the first match at or after start and return its zero-based code point position.
