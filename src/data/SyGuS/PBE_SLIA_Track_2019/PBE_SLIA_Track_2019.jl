@@ -7,6 +7,17 @@ using HerbInterpret
 using RuntimeGeneratedFunctions
 RuntimeGeneratedFunctions.init(@__MODULE__)
 
+# Integers are Int64 (SMT-LIB's are unbounded). A result that does not fit throws an OverflowError instead of wrapping
+# around, so a program is never given a wrong value. These shadow Base's `+` and `-` in this module, before anything
+# else uses them. The grammars' `+` and `-` rules resolve to them (the symbol table and the generated interpreter look
+# names up in this module first), and so does every `+` and `-` in this module.
++(x::Integer, y::Integer) = Base.checked_add(x, y)
++(x::Integer, y::Integer, zs::Integer...) = foldl(Base.checked_add, zs; init=Base.checked_add(x, y))
+-(x::Integer, y::Integer) = Base.checked_sub(x, y)
+-(x::Integer) = Base.checked_neg(x)
++(xs...) = Base.:+(xs...)
+-(xs...) = Base.:-(xs...)
+
 include("data.jl")
 include("grammars.jl")
 
@@ -24,6 +35,26 @@ export
     format_string_grammars
 
 function format_string_grammars(filename::AbstractString)
+    # Accept current SMT-LIB names and the spellings in the 2019 files.
+    operators = Dict(
+        "str.++" => "concat_cvc",
+        "str.replace" => "replace_cvc",
+        "str.at" => "at_cvc",
+        "int.to.str" => "int_to_str_cvc",
+        "str.from_int" => "int_to_str_cvc",
+        "str.substr" => "substr_cvc",
+        "str.len" => "len_cvc",
+        "str.to.int" => "str_to_int_cvc",
+        "str.to_int" => "str_to_int_cvc",
+        "str.indexof" => "indexof_cvc",
+        "str.prefixof" => "prefixof_cvc",
+        "str.suffixof" => "suffixof_cvc",
+        "str.contains" => "contains_cvc",
+        "str.<" => "lt_cvc",
+        "str.<=" => "leq_cvc",
+        "str.isdigit" => "isdigit_cvc",
+        "str.is_digit" => "isdigit_cvc",
+    )
     lines::Vector{String} = []
     file = open(filename, "r")
 
@@ -45,22 +76,7 @@ function format_string_grammars(filename::AbstractString)
                 end
                 if startswith(split_line[2], '(') 
                     symbol_list = split(split_line[2][2:end-1], ' ')
-                    func = replace(symbol_list[1],
-                         "str.++" => "concat_cvc",
-                         "str.replace" => "replace_cvc",
-                         "str.at" => "at_cvc",
-                         "int.to.str" => "int_to_str_cvc",
-                         "str.substr" => "substr_cvc",
-                         "str.len" => "len_cvc",
-                         "str.to.int" => "str_to_int_cvc",
-                         "str.indexof" => "indexof_cvc",
-                         "str.prefixof" => "prefixof_cvc",
-                         "str.suffixof" => "suffixof_cvc",
-                         "str.contains" => "contains_cvc",
-                         "str.<" => "lt_cvc",
-                         "str.<=" => "leq_cvc",
-                         "str.isdigit" => "isdigit_cvc",
-                         )
+                    func = get(operators, symbol_list[1], symbol_list[1])
                     if func ∈ ["=", "+", "-"]
                         func = func == "=" ? "==" : func
                         expr = symbol_list[2] * " $(func) " * symbol_list[3]  
