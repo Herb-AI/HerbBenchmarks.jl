@@ -181,4 +181,17 @@ end
     @test_throws OverflowError interpret(plus, [IOExample(max_in, 0)])
     @test_throws OverflowError interpret(minus, [IOExample(min_in, 0)])
     @test interpret(plus, [IOExample(Dict{Symbol,Any}(:_arg_1 => 41), 42)]) == [42]
+
+    # interpret_sygus too
+    gc = expr2csgrammar(quote
+        ntInt = $(typemax(Int))
+        ntInt = $(typemin(Int))
+        ntInt = 1
+        ntInt = ntInt + ntInt
+        ntInt = ntInt - ntInt
+    end)
+    tags = SLIA.get_relevant_tags(gc)
+    @test_throws OverflowError SLIA.interpret_sygus(expr2rulenode(:($(typemax(Int)) + 1), gc), tags)
+    @test_throws OverflowError SLIA.interpret_sygus(expr2rulenode(:($(typemin(Int)) - 1), gc), tags)
+    @test SLIA.interpret_sygus(expr2rulenode(:($(typemax(Int)) - 1), gc), tags) == typemax(Int) - 1
 end
