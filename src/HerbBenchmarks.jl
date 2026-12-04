@@ -7,6 +7,8 @@ using HerbCore
 using HerbSpecification
 using HerbGrammar
 using DocStringExtensions
+using JSON
+using CodecZlib: GzipDecompressorStream
 
 include("utils/docstrings.jl")
 
@@ -14,6 +16,7 @@ include("utils/SExpressionParser.jl")
 
 include("utils/benchmarks_io.jl")
 include("utils/problem_fetcher.jl")
+include("utils/known_solutions.jl")
 
 # Include data types
 include("datatypes/problem_grammar_pair.jl")
@@ -48,5 +51,16 @@ export
     get_problem_grammar_pair,
     get_problem,
     get_grammar,
-    get_default_grammar
+    get_default_grammar,
+
+    # known solutions
+    get_solution,
+    get_known_solutions,
+    get_near_solutions,
+    get_known_solutions_metadata,
+    has_known_solutions,
+    known_solutions_dir,
+    grammar_fingerprint,
+    parse_rulenode,
+    empty_known_solutions_cache!
 end # module HerbBenchmarks
