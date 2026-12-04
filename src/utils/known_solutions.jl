@@ -1,0 +1,311 @@
+#=
+Known solutions of a benchmark's problems: every program of the problem's grammar, up to a size, that gives the
+expected output on every example, found by exhaustive enumeration (Herb_SandBox #65), and the near-solutions
+(correct on all examples but one). The data of a benchmark module `M` is in `known_solutions/` next to `M`'s
+source (e.g. `src/data/Neo_PLDI18/known_solutions/`), loaded lazily:
+
+- `index.json`: per problem the metadata (complete size, counts, s0, note, grammar fingerprint, and per size the
+  programs enumerated and the solutions found), and the versions and generator the solutions were found with;
+- `<identifier>.txt.gz`: the solutions in the order found, one per line, `<count>\t<rule node>` (count: programs
+  enumerated up to and including this one, in the generator's order, see below; rule node: `string(::RuleNode)`,
+  e.g. `45{9{35{42{46},46}}}`);
+- `<identifier>.near.txt.gz`: the near-solutions, `<count>\t<failed example (1-based)>\t<rule node>`.
+
+The counts are positions in one enumeration order: Herb_SandBox's `StableBFSIterator` (by size, then shape) on the
+problem's grammar, which is not (yet) HerbSearch's BFS order (Herb_SandBox #51). They are not a general measure of
+how hard a problem is or how soon another search finds a solution.
+
+The solutions are biased toward the easier problems: a problem has them only if its shortest solution size was
+reached within the time limit per problem (19 min), and all of them only if that size was enumerated in full
+(see `get_known_solutions_metadata`, `description`); for the others only a lower bound on the solution size is
+known.
+
+The rule nodes use the rule indices of the problem's grammar (`get_grammar(M, identifier)`), so they are only
+valid for the grammar they were enumerated on: its fingerprint ([`grammar_fingerprint`](@ref)) is stored and
+checked on load.
+=#
+
+"The folder name of a benchmark's known solutions, next to the benchmark module's source."
+const KNOWN_SOLUTIONS_FOLDER = "known_solutions"
+
+const _KNOWN_DIRS = Dict{Module, Union{String, Nothing}}()
+const _KNOWN_INDEX = Dict{Module, Any}()
+const _KNOWN_FILES = Dict{Tuple{Module, String, Symbol}, Vector{Any}}()
+const _KNOWN_GRAMMAR_OK = Set{Tuple{Module, String}}()
+
+"""
+    known_solutions_dir(benchmark::Module) -> Union{String, Nothing}
+
+The folder of `benchmark`'s known solutions (`src/data/.../<benchmark>/known_solutions`), or `nothing` if the
+benchmark has none.
+"""
+function known_solutions_dir(benchmark::Module)
+    get!(_KNOWN_DIRS, benchmark) do
+        root = normpath(joinpath(@__DIR__, "..", "data"))
+        for (dir, _, _) in walkdir(root)
+            basename(dir) == string(nameof(benchmark)) && isdir(joinpath(dir, KNOWN_SOLUTIONS_FOLDER)) &&
+                return joinpath(dir, KNOWN_SOLUTIONS_FOLDER)
+        end
+        return nothing
+    end
+end
+
+"The parsed `index.json` of `benchmark` (cached); a `KeyError` if it has no known solutions."
+function _known_index(benchmark::Module)
+    get!(_KNOWN_INDEX, benchmark) do
+        dir = known_solutions_dir(benchmark)
+        isnothing(dir) && throw(KeyError("$(benchmark) has no known solutions"))
+        JSON.parsefile(joinpath(dir, "index.json"))
+    end
+end
+
+"""
+    has_known_solutions(benchmark::Module, identifier::AbstractString) -> Bool
+
+Whether `benchmark` has known solutions for problem `identifier` (it was enumerated; an unsolved problem has them
+too, an empty set, see [`get_known_solutions_metadata`](@ref)).
+"""
+has_known_solutions(benchmark::Module, identifier::AbstractString) =
+    !isnothing(known_solutions_dir(benchmark)) && haskey(_known_index(benchmark)["problems"], identifier)
+
+# `parse_rulenode` belongs in HerbCore (the inverse of `string(::RuleNode)`; proposed there). With a HerbCore that has
+# it, HerbBenchmarks uses and re-exports HerbCore's; until then this copy (the same code).
+if !isdefined(HerbCore, :parse_rulenode)
+    """
+        parse_rulenode(s::AbstractString) -> RuleNode
+
+    Parse a `RuleNode` from the string that `string(::RuleNode)` gives: the rule index, then the children in braces,
+    separated by commas (e.g. `"3{1,12{4,5}}"`); spaces around indices, braces and commas are allowed. The inverse of
+    `string` for `RuleNode`s without holes (`parse_rulenode(string(node)) == node`), the run-time counterpart of
+    `@rulenode`. Holes are not supported; an `ArgumentError` for a malformed string. HerbBenchmarks' copy until
+    HerbCore has it.
+    """
+    function parse_rulenode(s::AbstractString)
+        b = codeunits(String(s))
+        n = length(b)
+        pos = 1
+        skip() = (while pos <= n && b[pos] in (UInt8(' '), UInt8('\t'), UInt8('\n')); pos += 1; end)
+        bad(what) = throw(ArgumentError("$what at position $pos in rule node string \"$s\""))
+        function node()
+            skip()
+            ind = 0
+            start = pos
+            while pos <= n && UInt8('0') <= b[pos] <= UInt8('9')
+                ind = 10ind + (b[pos] - UInt8('0'))
+                pos += 1
+            end
+            pos > start || bad("expected a rule index")
+            skip()
+            (pos <= n && b[pos] == UInt8('{')) || return RuleNode(ind)
+            pos += 1
+            children = AbstractRuleNode[node()]
+            while true
+                skip()
+                pos <= n || bad("expected ',' or '}'")
+                if b[pos] == UInt8(',')
+                    pos += 1
+                    push!(children, node())
+                elseif b[pos] == UInt8('}')
+                    pos += 1
+                    return RuleNode(ind, children)
+                else
+                    bad("expected ',' or '}'")
+                end
+            end
+        end
+        rn = node()
+        skip()
+        pos == n + 1 || bad("unexpected character")
+        return rn
+    end
+end
+
+"""
+    grammar_fingerprint(grammar::AbstractGrammar) -> String
+
+A fingerprint of the rules of `grammar` (64-bit FNV-1a, hexadecimal, of every rule's index, type, expression and
+child types, in order; constraints are not included): rule nodes of one grammar are valid for another one with
+the same fingerprint. Stable across Julia sessions and versions (no `hash`).
+"""
+function grammar_fingerprint(grammar::AbstractGrammar)
+    h = 0xcbf29ce484222325
+    text = join(("$(i)\t$(grammar.types[i])\t$(grammar.rules[i])\t$(join(grammar.childtypes[i], ","))" for i in eachindex(grammar.rules)), "\n")
+    for b in codeunits(text)
+        h = (h ⊻ b) * 0x00000100000001b3
+    end
+    return string(h; base = 16, pad = 16)
+end
+
+"""
+    get_known_solutions_metadata(benchmark::Module) -> NamedTuple
+    get_known_solutions_metadata(benchmark::Module, identifier::AbstractString) -> NamedTuple
+
+For the benchmark: how its known solutions were found and which problems they cover (`description`, with the bias
+toward easier problems), `generator`, `versions`, `time_limit` (seconds per problem), `iterator` (the order the
+counts refer to), `partial_stored` (which partial solutions are stored: `"all"` found, or `"shortest"`: only those
+of the shortest solution's size, where that size is itself partial) and the problems that have them (`problems`,
+the solved and the unsolved). For one problem:
+- `complete_size`: every program up to this size was enumerated, so the solutions up to it are all of them (exact,
+  reproducible); above it the enumeration stopped at its time limit (partial, machine-dependent);
+- `size_reached`, `programs` (enumerated in all), `solutions` (stored, all sizes), `solutions_found` (found by the
+  run, all sizes; more than `solutions` where partial ones were left out), `solutions_exact` (up to the complete
+  size, all stored), `partial_sizes_stored` (the sizes above the complete size whose solutions are stored, as found:
+  partial, see the benchmark's `partial_stored`), `shortest` (the smallest solution size, `nothing` if none);
+- `note`: `"no solution up to size <complete_size>"` for a problem with no solution (a lower bound on its solution
+  size), else empty;
+- `examples`; `near_recorded` (false for fewer than 3 examples), `near_solutions`, `s0` (the size of the first
+  near-solution, `nothing` if none), `near_capped` (recording stopped at 10^6);
+- `grammar_fingerprint`: of the grammar the rule nodes refer to ([`grammar_fingerprint`](@ref));
+- `sizes`: per program size enumerated (ascending, from the smallest program of the grammar to `size_reached`), a
+  `(size, complete, programs_before, programs, solutions, solutions_stored, near_solutions)`: `complete` is `size <= complete_size`
+  (all programs of that size enumerated; the last size is partial when the time limit stopped it);
+  `programs_before` the programs enumerated before this size (in the generator's order), `programs` those of this
+  size (all of them if complete, else the ones reached), `solutions` and `near_solutions` those found in it,
+  `solutions_stored` those of them stored (all of them if complete or in `partial_sizes_stored`, else 0). For
+  example the candidates a search by size checks before the shortest solution's size are `programs_before` of
+  `shortest`.
+A `KeyError` if there are none.
+"""
+function get_known_solutions_metadata(benchmark::Module)
+    idx = _known_index(benchmark)
+    return (description = idx["description"], generator = idx["generator"], versions = idx["versions"],
+            time_limit = idx["time_limit"], iterator = idx["iterator"], partial_stored = idx["partial_stored"],
+            problems = sort(collect(keys(idx["problems"]))))
+end
+
+function get_known_solutions_metadata(benchmark::Module, identifier::AbstractString)
+    has_known_solutions(benchmark, identifier) || throw(KeyError("$(benchmark) has no known solutions for problem $(identifier)"))
+    m = _known_index(benchmark)["problems"][identifier]
+    v(k) = isnothing(m[k]) ? nothing : m[k]
+    sizes = [(size = r["size"], complete = r["complete"], programs_before = r["programs_before"], programs = r["programs"],
+              solutions = r["solutions"], solutions_stored = r["solutions_stored"],
+              near_solutions = r["near_solutions"]) for r in m["sizes"]]
+    return (complete_size = m["complete_size"], size_reached = m["size_reached"], programs = m["programs"],
+            solutions = m["solutions"], solutions_found = m["solutions_found"], solutions_exact = m["solutions_exact"],
+            partial_sizes_stored = Int[x for x in m["partial_sizes_stored"]], shortest = v("shortest"), note = m["note"],
+            examples = m["examples"], near_recorded = m["near_recorded"], near_solutions = m["near_solutions"], s0 = v("s0"),
+            near_capped = m["near_capped"], grammar_fingerprint = m["grammar_fingerprint"], sizes = sizes)
+end
+
+"""
+    _check_known_grammar(benchmark, identifier)
+
+Error unless the fingerprint of `get_grammar(benchmark, identifier)` is the stored one (checked once per problem).
+"""
+function _check_known_grammar(benchmark::Module, identifier::AbstractString)
+    (benchmark, identifier) in _KNOWN_GRAMMAR_OK && return
+    stored = get_known_solutions_metadata(benchmark, identifier).grammar_fingerprint
+    now = grammar_fingerprint(get_grammar(benchmark, identifier))
+    now == stored || error("the grammar of $(benchmark) problem $(identifier) is not the one its known solutions were enumerated on " *
+                           "(fingerprint $(now), stored $(stored)): their rule nodes do not apply; regenerate them, or pass check_grammar = false")
+    push!(_KNOWN_GRAMMAR_OK, (benchmark, identifier))
+end
+
+"""
+    _known_lines(benchmark, identifier, kind) -> Vector
+
+The parsed lines of a problem's `:solutions` or `:near` file (cached): `(count, rulenode, size)`, or
+`(count, failed_example, rulenode, size)`.
+"""
+function _known_lines(benchmark::Module, identifier::AbstractString, kind::Symbol)
+    get!(_KNOWN_FILES, (benchmark, String(identifier), kind)) do
+        has_known_solutions(benchmark, identifier) || throw(KeyError("$(benchmark) has no known solutions for problem $(identifier)"))
+        file = joinpath(known_solutions_dir(benchmark), identifier * (kind == :near ? ".near.txt.gz" : ".txt.gz"))
+        out = Any[]
+        open(file) do io
+            for line in eachline(GzipDecompressorStream(io))
+                isempty(line) && continue
+                f = split(line, '\t')
+                rn = parse_rulenode(f[end])
+                push!(out, kind == :near ? (parse(Int, f[1]), parse(Int, f[2]), rn, length(rn)) : (parse(Int, f[1]), rn, length(rn)))
+            end
+        end
+        out
+    end
+end
+
+"""
+    _size_bound(meta, shortest; max_above_shortest, max_size, include_partial_size) -> Int
+
+The largest size kept: the complete size (unless `include_partial_size`), `shortest + max_above_shortest`,
+`max_size`, whichever are given, the smallest.
+"""
+function _size_bound(meta, shortest; max_above_shortest, max_size, include_partial_size)
+    b = include_partial_size ? typemax(Int) : meta.complete_size
+    isnothing(max_size) || (b = min(b, max_size))
+    isnothing(max_above_shortest) || isnothing(shortest) || (b = min(b, shortest + max_above_shortest))
+    return b
+end
+
+"""
+    get_known_solutions(benchmark::Module, identifier::AbstractString; max_above_shortest = nothing, max_size = nothing,
+                        include_partial_size = false, with_counts = false, check_grammar = true)
+
+The known solutions of problem `identifier` as `RuleNode`s of `get_grammar(benchmark, identifier)`, in the order
+found (by size). By default only those up to the problem's complete size: all solutions of those sizes (exact,
+reproducible); `include_partial_size = true` adds the stored ones above it (partial, machine-dependent: those of
+the sizes `partial_sizes_stored` of [`get_known_solutions_metadata`](@ref), which may be only the shortest size). `max_above_shortest
+= k` keeps sizes up to the shortest solution's size + k; `max_size` is an absolute bound. With `with_counts`, a
+vector of `(count, rulenode)`: count is the number of programs enumerated up to and including this one, in
+Herb_SandBox's `StableBFSIterator` order on this grammar (by size, then shape; not HerbSearch's BFS order, see
+Herb_SandBox #51), so a position in that one enumeration, not a general measure. Empty for a problem with no
+solution (see its `note`), and by default also for one whose shortest solution size was reached but not enumerated
+in full (`shortest > complete_size`: its solutions are all partial, `include_partial_size = true`). A `KeyError` if the problem has no known solutions; an error if its grammar has changed since
+(`check_grammar`).
+"""
+function get_known_solutions(benchmark::Module, identifier::AbstractString; max_above_shortest::Union{Int, Nothing} = nothing,
+                             max_size::Union{Int, Nothing} = nothing, include_partial_size::Bool = false,
+                             with_counts::Bool = false, check_grammar::Bool = true)
+    meta = get_known_solutions_metadata(benchmark, identifier)
+    check_grammar && _check_known_grammar(benchmark, identifier)
+    b = _size_bound(meta, meta.shortest; max_above_shortest, max_size, include_partial_size)
+    lines = filter(l -> l[3] <= b, _known_lines(benchmark, identifier, :solutions))
+    return with_counts ? [(count = c, rulenode = rn) for (c, rn, _) in lines] : RuleNode[rn for (_, rn, _) in lines]
+end
+
+"""
+    get_near_solutions(benchmark::Module, identifier::AbstractString; failed_example = nothing, max_above_shortest = nothing,
+                       max_size = nothing, include_partial_size = false, with_counts = false, check_grammar = true)
+
+The near-solutions of problem `identifier`: programs that give the expected output on all examples but one (a wrong
+output or an exception on it), as `(rulenode, failed_example)` (1-based), or with `with_counts` `(count, rulenode,
+failed_example)`, in the order found. They were recorded only in the two smallest sizes that have one (`s0` and
+`s0 + 1`) and not for problems with fewer than 3 examples (empty; see `near_recorded`). `failed_example = i` keeps
+those failing example `i`. The size keywords and the counts as [`get_known_solutions`](@ref) (the counts in the same
+`StableBFSIterator` order), `max_above_shortest` from `s0`.
+"""
+function get_near_solutions(benchmark::Module, identifier::AbstractString; failed_example::Union{Int, Nothing} = nothing,
+                            max_above_shortest::Union{Int, Nothing} = nothing, max_size::Union{Int, Nothing} = nothing,
+                            include_partial_size::Bool = false, with_counts::Bool = false, check_grammar::Bool = true)
+    meta = get_known_solutions_metadata(benchmark, identifier)
+    check_grammar && _check_known_grammar(benchmark, identifier)
+    b = _size_bound(meta, meta.s0; max_above_shortest, max_size, include_partial_size)
+    lines = filter(l -> l[4] <= b && (isnothing(failed_example) || l[2] == failed_example), _known_lines(benchmark, identifier, :near))
+    return with_counts ? [(count = c, rulenode = rn, failed_example = e) for (c, e, rn, _) in lines] :
+           [(rulenode = rn, failed_example = e) for (_, e, rn, _) in lines]
+end
+
+"""
+    get_solution(benchmark::Module, identifier::AbstractString; full = false)
+
+The program that generated problem `identifier`, where the benchmark has one (`solution_<identifier>`, e.g.
+Neo_PLDI18's `solutions.jl`): its `RuleNode` (of `get_grammar(benchmark, identifier)`), or with `full` the whole
+record (e.g. `(expr, rulenode, size, neo_program)`). `nothing` if there is none (the benchmark has no generating
+programs, or this problem's is benched).
+"""
+function get_solution(benchmark::Module, identifier::AbstractString; full::Bool = false)
+    name = Symbol("solution_" * identifier)
+    isdefined(benchmark, name) || return nothing
+    s = getfield(benchmark, name)
+    return full ? s : s.rulenode
+end
+
+"""
+    empty_known_solutions_cache!()
+
+Forget the loaded known solutions and checks (they are cached per problem after the first call).
+"""
+function empty_known_solutions_cache!()
+    empty!(_KNOWN_INDEX); empty!(_KNOWN_FILES); empty!(_KNOWN_GRAMMAR_OK); empty!(_KNOWN_DIRS)
+    return nothing
+end
