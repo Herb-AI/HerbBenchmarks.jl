@@ -145,7 +145,8 @@ end
 @testitem "SyGuS Int64 overflow throws" begin
     import HerbBenchmarks.PBE_SLIA_Track_2019 as SLIA
     import HerbGrammar: expr2csgrammar, expr2rulenode, grammar2symboltable
-    import HerbInterpret: execute_on_input, make_interpreter
+    # HerbInterpret is not a test dependency; take it from the module, which uses it.
+    execute_on_input = SLIA.HerbInterpret.execute_on_input
     import HerbSpecification: IOExample
 
     # SMT-LIB integers are unbounded; here they are Int64, and a result that does not fit throws.
@@ -174,7 +175,7 @@ end
     @test_throws OverflowError execute_on_input(tab, :(_arg_1 - 1), min_in)
     @test execute_on_input(tab, :(_arg_1 - 1), max_in) == typemax(Int) - 1
 
-    interpret = make_interpreter(g; target_module=SLIA, cache_module=SLIA)
+    interpret = SLIA.make_SLIA_interpreter(g)
     plus = expr2rulenode(:(_arg_1 + 1), g)
     minus = expr2rulenode(:(_arg_1 - 1), g)
     @test_throws OverflowError interpret(plus, [IOExample(max_in, 0)])
