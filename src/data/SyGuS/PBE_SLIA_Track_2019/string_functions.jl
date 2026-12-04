@@ -107,8 +107,9 @@ function interpret_sygus(prog::AbstractRuleNode, grammar_tags::Dict{Int,Any})
         :leq_cvc => leq_cvc(interpret_sygus(c[1], grammar_tags), interpret_sygus(c[2], grammar_tags))
         :isdigit_cvc => isdigit_cvc(interpret_sygus(c[1], grammar_tags))
 
-        :+ => interpret_sygus(c[1], grammar_tags) + interpret_sygus(c[2], grammar_tags)
-        :- => interpret_sygus(c[1], grammar_tags) - interpret_sygus(c[2], grammar_tags)
+        # Int64, an overflow throws (as this module's `+` and `-`)
+        :+ => Base.checked_add(interpret_sygus(c[1], grammar_tags), interpret_sygus(c[2], grammar_tags))
+        :- => Base.checked_sub(interpret_sygus(c[1], grammar_tags), interpret_sygus(c[2], grammar_tags))
         :(==) => interpret_sygus(c[1], grammar_tags) == interpret_sygus(c[2], grammar_tags)
 
         :IF => interpret_sygus(c[1], grammar_tags) ? interpret_sygus(c[2], grammar_tags) : interpret_sygus(c[3], grammar_tags)
