@@ -1,7 +1,7 @@
 #=
-Known solutions of a benchmark's problems: every program of the problem's grammar, up to a size, that gives the
-expected output on every example, found by exhaustive enumeration (Herb_SandBox #65), and the near-solutions
-(correct on all examples but one). The data of a benchmark module `M` is in `known_solutions/` next to `M`'s
+Known solutions of a benchmark's problems: programs of the problem's grammar that give the expected output on every
+example, found by exhaustive enumeration (Herb_SandBox #65), up to the shortest solution's size + 2, and the
+near-solutions (correct on all examples but one). The data of a benchmark module `M` is in `known_solutions/` next to `M`'s
 source (e.g. `src/data/Neo_PLDI18/known_solutions/`), loaded lazily:
 
 - `index.json`: per problem the metadata (complete size, counts, s0, note, grammar fingerprint, and per size the
@@ -16,7 +16,7 @@ problem's grammar, which is not (yet) HerbSearch's BFS order (Herb_SandBox #51).
 how hard a problem is or how soon another search finds a solution.
 
 The solutions are biased toward the easier problems: a problem has them only if its shortest solution size was
-reached within the time limit per problem (19 min), and all of them only if that size was enumerated in full
+reached within the time limit per problem (19 min), and all those of a size only if that size was enumerated in full
 (see `get_known_solutions_metadata`, `description`); for the others only a lower bound on the solution size is
 known.
 
@@ -142,26 +142,27 @@ end
 
 For the benchmark: how its known solutions were found and which problems they cover (`description`, with the bias
 toward easier problems), `generator`, `versions`, `time_limit` (seconds per problem), `iterator` (the order the
-counts refer to), `partial_stored` (which partial solutions are stored: `"all"` found, or `"shortest"`: only those
-of the shortest solution's size, where that size is itself partial) and the problems that have them (`problems`,
-the solved and the unsolved). For one problem:
-- `complete_size`: every program up to this size was enumerated, so the solutions up to it are all of them (exact,
-  reproducible); above it the enumeration stopped at its time limit (partial, machine-dependent);
-- `size_reached`, `programs` (enumerated in all), `solutions` (stored, all sizes), `solutions_found` (found by the
-  run, all sizes; more than `solutions` where partial ones were left out), `solutions_exact` (up to the complete
-  size, all stored), `partial_sizes_stored` (the sizes above the complete size whose solutions are stored, as found:
-  partial, see the benchmark's `partial_stored`), `shortest` (the smallest solution size, `nothing` if none);
+counts refer to), `stored_above_shortest` (solutions and near-solutions are stored up to the problem's shortest
+solution size + this) and the problems that have them (`problems`, the solved and the unsolved). For one problem:
+- `complete_size`: every program up to this size was enumerated, so for each of these sizes the set of solutions found
+  is complete (and reproducible). The time limit stopped the enumeration in the next size, so its set of solutions
+  is partial: correct solutions, but there may be more, and which ones were found depends on the machine;
+- `size_reached`, `programs` (enumerated in all), `shortest` (the smallest solution size, `nothing` if none),
+  `solutions` (stored: those of size `shortest + stored_above_shortest` or less), `solutions_in_complete_sizes` (those
+  of them in sizes up to `complete_size`), `solutions_found` (by the run, all sizes);
 - `note`: `"no solution up to size <complete_size>"` for a problem with no solution (a lower bound on its solution
   size), else empty;
-- `examples`; `near_recorded` (false for fewer than 3 examples), `near_solutions`, `s0` (the size of the first
-  near-solution, `nothing` if none), `near_capped` (recording stopped at 10^6);
+- `examples`; `near_recorded` (false for fewer than 3 examples), `near_solutions` (stored: the same sizes as the
+  solutions; for an unsolved problem, every one recorded), `near_solutions_found` (recorded by the run, only in the
+  sizes `s0` and `s0 + 1`), `s0` (the size of the first near-solution, `nothing` if none), `near_capped` (recording
+  stopped at 10^6);
 - `grammar_fingerprint`: of the grammar the rule nodes refer to ([`grammar_fingerprint`](@ref));
 - `sizes`: per program size enumerated (ascending, from the smallest program of the grammar to `size_reached`), a
-  `(size, complete, programs_before, programs, solutions, solutions_stored, near_solutions)`: `complete` is `size <= complete_size`
-  (all programs of that size enumerated; the last size is partial when the time limit stopped it);
+  `(size, complete, programs_before, programs, solutions, solutions_stored, near_solutions, near_solutions_stored)`:
+  `complete` is `size <= complete_size` (all programs of that size enumerated);
   `programs_before` the programs enumerated before this size (in the generator's order), `programs` those of this
   size (all of them if complete, else the ones reached), `solutions` and `near_solutions` those found in it,
-  `solutions_stored` those of them stored (all of them if complete or in `partial_sizes_stored`, else 0). For
+  `solutions_stored` and `near_solutions_stored` those stored (all found in the size, or 0 above the bound). For
   example the candidates a search by size checks before the shortest solution's size are `programs_before` of
   `shortest`.
 A `KeyError` if there are none.
@@ -169,7 +170,8 @@ A `KeyError` if there are none.
 function get_known_solutions_metadata(benchmark::Module)
     idx = _known_index(benchmark)
     return (description = idx["description"], generator = idx["generator"], versions = idx["versions"],
-            time_limit = idx["time_limit"], iterator = idx["iterator"], partial_stored = idx["partial_stored"],
+            time_limit = idx["time_limit"], iterator = idx["iterator"],
+            stored_above_shortest = idx["stored_above_shortest"],
             problems = sort(collect(keys(idx["problems"]))))
 end
 
@@ -179,11 +181,12 @@ function get_known_solutions_metadata(benchmark::Module, identifier::AbstractStr
     v(k) = isnothing(m[k]) ? nothing : m[k]
     sizes = [(size = r["size"], complete = r["complete"], programs_before = r["programs_before"], programs = r["programs"],
               solutions = r["solutions"], solutions_stored = r["solutions_stored"],
-              near_solutions = r["near_solutions"]) for r in m["sizes"]]
+              near_solutions = r["near_solutions"], near_solutions_stored = r["near_solutions_stored"]) for r in m["sizes"]]
     return (complete_size = m["complete_size"], size_reached = m["size_reached"], programs = m["programs"],
-            solutions = m["solutions"], solutions_found = m["solutions_found"], solutions_exact = m["solutions_exact"],
-            partial_sizes_stored = Int[x for x in m["partial_sizes_stored"]], shortest = v("shortest"), note = m["note"],
-            examples = m["examples"], near_recorded = m["near_recorded"], near_solutions = m["near_solutions"], s0 = v("s0"),
+            solutions = m["solutions"], solutions_found = m["solutions_found"],
+            solutions_in_complete_sizes = m["solutions_in_complete_sizes"], shortest = v("shortest"), note = m["note"],
+            examples = m["examples"], near_recorded = m["near_recorded"], near_solutions = m["near_solutions"],
+            near_solutions_found = m["near_solutions_found"], s0 = v("s0"),
             near_capped = m["near_capped"], grammar_fingerprint = m["grammar_fingerprint"], sizes = sizes)
 end
 
@@ -242,15 +245,16 @@ end
                         include_partial_size = false, with_counts = false, check_grammar = true)
 
 The known solutions of problem `identifier` as `RuleNode`s of `get_grammar(benchmark, identifier)`, in the order
-found (by size). By default only those up to the problem's complete size: all solutions of those sizes (exact,
-reproducible); `include_partial_size = true` adds the stored ones above it (partial, machine-dependent: those of
-the sizes `partial_sizes_stored` of [`get_known_solutions_metadata`](@ref), which may be only the shortest size). `max_above_shortest
-= k` keeps sizes up to the shortest solution's size + k; `max_size` is an absolute bound. With `with_counts`, a
+found (by size). Solutions are stored up to the shortest solution's size + 2 (`stored_above_shortest` of
+[`get_known_solutions_metadata`](@ref)). By default only the sizes up to the problem's complete size: for each of
+them, the set of solutions is complete. `include_partial_size = true` adds the size in which the time limit stopped
+the enumeration: correct solutions too, but there may be more of that size, and which ones were found depends on the
+machine. `max_above_shortest = k` keeps sizes up to the shortest solution's size + k; `max_size` is an absolute bound. With `with_counts`, a
 vector of `(count, rulenode)`: count is the number of programs enumerated up to and including this one, in
 Herb_SandBox's `StableBFSIterator` order on this grammar (by size, then shape; not HerbSearch's BFS order, see
 Herb_SandBox #51), so a position in that one enumeration, not a general measure. Empty for a problem with no
 solution (see its `note`), and by default also for one whose shortest solution size was reached but not enumerated
-in full (`shortest > complete_size`: its solutions are all partial, `include_partial_size = true`). A `KeyError` if the problem has no known solutions; an error if its grammar has changed since
+in full (`shortest > complete_size`; pass `include_partial_size = true`). A `KeyError` if the problem has no known solutions; an error if its grammar has changed since
 (`check_grammar`).
 """
 function get_known_solutions(benchmark::Module, identifier::AbstractString; max_above_shortest::Union{Int, Nothing} = nothing,
@@ -270,7 +274,8 @@ end
 The near-solutions of problem `identifier`: programs that give the expected output on all examples but one (a wrong
 output or an exception on it), as `(rulenode, failed_example)` (1-based), or with `with_counts` `(count, rulenode,
 failed_example)`, in the order found. They were recorded only in the two smallest sizes that have one (`s0` and
-`s0 + 1`) and not for problems with fewer than 3 examples (empty; see `near_recorded`). `failed_example = i` keeps
+`s0 + 1`), are stored up to the shortest solution's size + 2 (as the solutions; for an unsolved problem, all of them),
+and not recorded for problems with fewer than 3 examples (empty; see `near_recorded`). `failed_example = i` keeps
 those failing example `i`. The size keywords and the counts as [`get_known_solutions`](@ref) (the counts in the same
 `StableBFSIterator` order), `max_above_shortest` from `s0`.
 """

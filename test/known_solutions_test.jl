@@ -15,19 +15,19 @@ end
     for mod in known_benchmarks()
         info = get_known_solutions_metadata(mod)
         @test !isempty(info.problems)
-        @test info.partial_stored in ("all", "shortest")
+        @test info.stored_above_shortest == 2
         @test issubset(info.problems, get_all_identifiers(mod))
         for id in info.problems
             m = get_known_solutions_metadata(mod, id)
             all_ = get_known_solutions(mod, id; include_partial_size = true, with_counts = true)
-            exact = get_known_solutions(mod, id)
+            complete = get_known_solutions(mod, id)   # only the sizes enumerated in full
             near = get_near_solutions(mod, id; include_partial_size = true)
             # counts per problem as the run recorded them (runs.csv, via index.json)
             @test length(all_) == m.solutions
-            @test length(exact) == m.solutions_exact
+            @test length(complete) == m.solutions_in_complete_sizes
             @test length(near) == m.near_solutions
             @test issorted([x.count for x in all_])
-            @test all(rn -> length(rn) <= m.complete_size, exact)
+            @test all(rn -> length(rn) <= m.complete_size, complete)
             @test m.near_recorded || isempty(near)
             # an unsolved problem: empty, with its note
             if isempty(all_)
@@ -44,15 +44,15 @@ end
             @test sum(r.programs for r in t) == m.programs
             @test all(i -> t[i + 1].programs_before == t[i].programs_before + t[i].programs, 1:length(t)-1)
             @test [r.solutions_stored for r in t] == [count(x -> length(x.rulenode) == r.size, all_) for r in t]
-            # exact and partial: every size up to the complete one stored in full; above it only partial_sizes_stored
+            # everything found up to the shortest solution's size + 2 is stored, and nothing above it
+            # (without a solution there is no such bound: every near-solution is stored)
             @test sum(r.solutions for r in t) == m.solutions_found >= m.solutions
-            @test all(s -> s > m.complete_size, m.partial_sizes_stored)
-            @test all(r -> r.solutions_stored == (r.complete || r.size in m.partial_sizes_stored ? r.solutions : 0), t)
-            @test all(x -> length(x.rulenode) <= m.complete_size || length(x.rulenode) in m.partial_sizes_stored, all_)
-            info.partial_stored == "shortest" && @test m.partial_sizes_stored ==
-                (isnothing(m.shortest) || m.shortest <= m.complete_size ? Int[] : [m.shortest])
-            @test [r.near_solutions for r in t] == [count(x -> length(x.rulenode) == r.size, near) for r in t]
-            @test sum(r.solutions for r in t if r.complete) == m.solutions_exact
+            @test sum(r.near_solutions for r in t) == m.near_solutions_found >= m.near_solutions
+            bound = isnothing(m.shortest) ? typemax(Int) : m.shortest + info.stored_above_shortest
+            @test all(r -> r.solutions_stored == (r.size <= bound ? r.solutions : 0), t)
+            @test all(r -> r.near_solutions_stored == (r.size <= bound ? r.near_solutions : 0), t)
+            @test sum(r.solutions_stored for r in t if r.complete; init = 0) == m.solutions_in_complete_sizes
+            @test [r.near_solutions_stored for r in t] == [count(x -> length(x.rulenode) == r.size, near) for r in t]
             if !isnothing(m.shortest)
                 r = only(filter(r -> r.size == m.shortest, t))
                 @test findfirst(r -> r.solutions > 0, t) == findfirst(r -> r.size == m.shortest, t)
@@ -87,7 +87,7 @@ end
         @test all(==(m.shortest), sizes(get_known_solutions(mod, id; max_above_shortest = 0)))
         @test maximum(sizes(get_known_solutions(mod, id; max_above_shortest = 2))) <= m.shortest + 2
         @test maximum(sizes(get_known_solutions(mod, id; max_size = m.shortest + 1))) <= m.shortest + 1
-        @test length(get_known_solutions(mod, id; max_size = 100)) == m.solutions_exact   # still bounded by the complete size
+        @test length(get_known_solutions(mod, id; max_size = 100)) == m.solutions_in_complete_sizes   # still bounded by the complete size
         @test length(get_known_solutions(mod, id; include_partial_size = true)) == m.solutions
         @test get_known_solutions(mod, id; max_above_shortest = 1) == filter(rn -> length(rn) <= m.shortest + 1, get_known_solutions(mod, id))
         @test [x.rulenode for x in get_known_solutions(mod, id; with_counts = true)] == get_known_solutions(mod, id)
