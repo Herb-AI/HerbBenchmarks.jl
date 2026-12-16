@@ -43,24 +43,22 @@ end
             @test all(r -> r.complete == (r.size <= m.complete_size), t)
             @test sum(r.programs for r in t) == m.programs
             @test all(i -> t[i + 1].programs_before == t[i].programs_before + t[i].programs, 1:length(t)-1)
-            @test [r.solutions_stored for r in t] == [count(x -> length(x.rulenode) == r.size, all_) for r in t]
+            @test [r.stored ? r.solutions : 0 for r in t] == [count(x -> length(x.rulenode) == r.size, all_) for r in t]
             # everything found up to the shortest solution's size + 2 is stored, and nothing above it
             # (without a solution there is no such bound: every near-solution is stored)
             @test sum(r.solutions for r in t) == m.solutions_found >= m.solutions
             @test sum(r.near_solutions for r in t) == m.near_solutions_found >= m.near_solutions
             bound = isnothing(m.shortest) ? typemax(Int) : m.shortest + info.stored_above_shortest
-            @test all(r -> r.solutions_stored == (r.size <= bound ? r.solutions : 0), t)
-            @test all(r -> r.near_solutions_stored == (r.size <= bound ? r.near_solutions : 0), t)
-            @test sum(r.solutions_stored for r in t if r.complete; init = 0) == m.solutions_in_complete_sizes
-            @test [r.near_solutions_stored for r in t] == [count(x -> length(x.rulenode) == r.size, near) for r in t]
+            @test all(r -> r.stored == (r.size <= bound), t)
+            @test sum(r.solutions for r in t if r.complete && r.stored; init = 0) == m.solutions_in_complete_sizes
+            @test [r.stored ? r.near_solutions : 0 for r in t] == [count(x -> length(x.rulenode) == r.size, near) for r in t]
             # the status of every size, and the bounds they give
             for r in t
                 @test known_solutions_status(mod, id, r.size) == r.solutions_status ==
                       (r.size > bound ? :not_stored : r.complete ? :complete : :partial)
                 @test known_solutions_status(mod, id, r.size; near = true) == r.near_solutions_status
-                # everything found is stored if the status says so
-                r.solutions_status in (:complete, :partial) && @test r.solutions_stored == r.solutions
-                r.near_solutions_status in (:complete, :partial) && @test r.near_solutions_stored == r.near_solutions
+                @test r.stored == (r.solutions_status != :not_stored)
+                r.near_solutions_status in (:complete, :partial) && @test r.stored
                 r.near_solutions_status == :unknown && @test r.near_solutions == 0
             end
             for near in (false, true)

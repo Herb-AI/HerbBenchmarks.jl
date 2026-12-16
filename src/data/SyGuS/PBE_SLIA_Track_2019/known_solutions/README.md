@@ -25,7 +25,7 @@ Files:
   - The rule node is `string(::RuleNode)` of the problem's grammar, e.g. `45{9{35{42{46},46}}}` (`parse_rulenode`).
 - `<id>.near.txt.gz`: `<count>\t<failed example, 1-based>\t<rule node>`.
 - `index.json`: `stored_above_shortest`, and per problem `complete_size`, `size_reached`, `programs`, `solutions` (stored), `solutions_found`, `solutions_in_complete_sizes`, `shortest`, `note`, `examples`, `near_recorded`, `near_solutions` (stored), `near_solutions_found`, `s0`, `near_capped`, `grammar_fingerprint` (`grammar_fingerprint`), and `sizes`.
-  - `sizes` has a row per program size, from the grammar's smallest program to `size_reached`: `size`, `complete`, `programs_before`, `programs`, `solutions` (found), `solutions_stored`, `near_solutions` (found), `near_solutions_stored`.
+  - `sizes` has a row per program size, from the grammar's smallest program to `size_reached`: `size`, `complete`, `stored` (whether the solutions and near-solutions of this size are stored: all or none), `programs_before`, `programs`, `solutions` and `near_solutions` (found).
   - With it, the smallest solution size and the candidates before it (`programs_before` of `shortest`) are known per size. The last size is partial when the time limit stopped it.
   - It also has the `description` above.
 

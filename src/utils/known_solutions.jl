@@ -162,13 +162,12 @@ solution size + this) and the problems that have them (`problems`, the solved an
   stopped at 10^6);
 - `grammar_fingerprint`: of the grammar the rule nodes refer to ([`grammar_fingerprint`](@ref));
 - `sizes`: per program size enumerated (ascending, from the smallest program of the grammar to `size_reached`), a
-  `(size, complete, programs_before, programs, solutions, solutions_stored, solutions_status, near_solutions,
-  near_solutions_stored, near_solutions_status)`: `complete` is `size <= complete_size` (all programs of that size
-  enumerated); the two statuses say whether the stored set of that size is all there is, see
-  [`known_solutions_status`](@ref);
-  `programs_before` the programs enumerated before this size, `programs` those of this
-  size (all of them if complete, else the ones reached), `solutions` and `near_solutions` those found in it,
-  `solutions_stored` and `near_solutions_stored` those stored (all found in the size, or 0 above the bound). For
+  `(size, complete, stored, programs_before, programs, solutions, solutions_status, near_solutions, near_solutions_status)`:
+  `complete` is `size <= complete_size` (all programs of that size enumerated); `stored` says whether the solutions and
+  near-solutions found in that size are stored: all of them or none (`size <= shortest + stored_above_shortest`; always
+  for an unsolved problem); `programs_before` the programs enumerated before this size, `programs` those of this size
+  (all of them if complete, else the ones reached); `solutions` and `near_solutions` the numbers found in it; the two
+  statuses say whether these are all there are, see [`known_solutions_status`](@ref). For
   example the candidates a search by size checks before the shortest solution's size are `programs_before` of
   `shortest`.
 A `KeyError` if there are none.
@@ -188,10 +187,9 @@ function get_known_solutions_metadata(benchmark::Module, identifier::AbstractStr
     near_status(size) = _near_solutions_status(size; complete_size = m["complete_size"], size_reached = m["size_reached"], bound,
                                                recorded = m["near_recorded"], s0 = v("s0"), capped = m["near_capped"])
     bounds(size) = isnothing(size) ? (at_least = m["complete_size"] + 1, at_most = nothing) : (at_least = size, at_most = size)
-    sizes = [(size = r["size"], complete = r["complete"], programs_before = r["programs_before"], programs = r["programs"],
-              solutions = r["solutions"], solutions_stored = r["solutions_stored"],
-              solutions_status = status(r["size"]), near_solutions = r["near_solutions"],
-              near_solutions_stored = r["near_solutions_stored"], near_solutions_status = near_status(r["size"])) for r in m["sizes"]]
+    sizes = [(size = r["size"], complete = r["complete"], stored = r["stored"], programs_before = r["programs_before"], programs = r["programs"],
+              solutions = r["solutions"], solutions_status = status(r["size"]),
+              near_solutions = r["near_solutions"], near_solutions_status = near_status(r["size"])) for r in m["sizes"]]
     return (complete_size = m["complete_size"], size_reached = m["size_reached"], programs = m["programs"],
             solutions = m["solutions"], solutions_found = m["solutions_found"],
             solutions_in_complete_sizes = m["solutions_in_complete_sizes"], shortest = v("shortest"),
