@@ -40,7 +40,7 @@ end
             # per size: every size up to size_reached, programs adding up, solutions as in the files
             t = m.sizes
             @test [r.size for r in t] == collect(first(t).size:m.size_reached)
-            @test all(r -> r.complete == (r.size <= m.complete_size), t)
+            @test all(r -> r.status == (r.size <= m.complete_size ? :complete : :partial), t)
             @test sum(r.programs for r in t) == m.programs
             @test all(i -> t[i + 1].programs_before == t[i].programs_before + t[i].programs, 1:length(t)-1)
             @test [r.stored ? r.solutions : 0 for r in t] == [count(x -> length(x.rulenode) == r.size, all_) for r in t]
@@ -50,33 +50,20 @@ end
             @test sum(r.near_solutions for r in t) == m.near_solutions_found >= m.near_solutions
             bound = isnothing(m.shortest) ? typemax(Int) : m.shortest + info.stored_above_shortest
             @test all(r -> r.stored == (r.size <= bound), t)
-            @test sum(r.solutions for r in t if r.complete && r.stored; init = 0) == m.solutions_in_complete_sizes
+            @test sum(r.solutions for r in t if r.status == :complete && r.stored; init = 0) == m.solutions_in_complete_sizes
             @test [r.stored ? r.near_solutions : 0 for r in t] == [count(x -> length(x.rulenode) == r.size, near) for r in t]
-            # the status of every size, and the bounds they give
+            # the status of every size
             for r in t
-                @test known_solutions_status(mod, id, r.size) == r.solutions_status ==
-                      (r.size > bound ? :not_stored : r.complete ? :complete : :partial)
-                @test known_solutions_status(mod, id, r.size; near = true) == r.near_solutions_status
-                @test r.stored == (r.solutions_status != :not_stored)
-                r.near_solutions_status in (:complete, :partial) && @test r.stored
-                r.near_solutions_status == :unknown && @test r.near_solutions == 0
+                @test known_solutions_status(mod, id, r.size) == r.status
+                @test known_solutions_status(mod, id, r.size; near = true) == r.near_status
+                @test r.near_status in (r.status, :unknown) || m.near_capped
+                r.near_status == :unknown && @test r.near_solutions == 0
             end
-            for near in (false, true)
-                @test known_solutions_status(mod, id, m.size_reached + 1; near) == :unknown
-            end
-            @test known_solutions_status(mod, id, first(t).size - 1) == :complete
-            if isnothing(m.shortest)
-                @test m.shortest_bounds == (at_least = m.complete_size + 1, at_most = nothing)
-            else
-                @test m.shortest_bounds == (at_least = m.shortest, at_most = m.shortest)
-                # every smaller size was enumerated in full and has no solution
-                @test all(r -> r.complete && r.solutions == 0, filter(r -> r.size < m.shortest, t))
-            end
-            @test isnothing(m.near_shortest_bounds) == !m.near_recorded
-            if m.near_recorded
-                @test m.near_shortest_bounds == (isnothing(m.s0) ? (at_least = m.complete_size + 1, at_most = nothing) :
-                                                                   (at_least = m.s0, at_most = m.s0))
-            end
+            @test known_solutions_status(mod, id, m.size_reached + 1) == :unknown
+            @test known_solutions_status(mod, id, m.size_reached + 1; near = true) == :unknown
+            # the shortest solution is the shortest there is: every smaller size is complete and has none
+            isnothing(m.shortest) ||
+                @test all(r -> r.status == :complete && r.solutions == 0, filter(r -> r.size < m.shortest, t))
             if !isnothing(m.shortest)
                 r = only(filter(r -> r.size == m.shortest, t))
                 @test findfirst(r -> r.solutions > 0, t) == findfirst(r -> r.size == m.shortest, t)
@@ -101,21 +88,15 @@ end
 end
 
 @testitem "Known solutions: status per size" begin
-    using HerbBenchmarks: _solutions_status, _near_solutions_status
-    # solved at size 5, every program up to size 8 enumerated, stopped in size 9, stored up to 7
-    run = (complete_size = 8, size_reached = 9, bound = 7)
-    @test [_solutions_status(s; run...) for s in 4:10] == [:complete, :complete, :complete, :complete, :not_stored, :not_stored, :unknown]
-    # stopped in size 6, below the bound
-    run = (complete_size = 5, size_reached = 6, bound = 7)
-    @test [_solutions_status(s; run...) for s in 4:8] == [:complete, :complete, :partial, :unknown, :unknown]
-    # unsolved: nothing was left out
-    @test [_solutions_status(s; complete_size = 8, size_reached = 9, bound = nothing) for s in 8:10] == [:complete, :partial, :unknown]
-
-    near(sizes; kw...) = [_near_solutions_status(s; complete_size = 8, size_reached = 9, bound = 7, recorded = true, s0 = 4, capped = false, kw...) for s in sizes]
+    using HerbBenchmarks: _size_status, _near_status
+    # every program up to size 8 enumerated, stopped in size 9
+    @test [_size_status(s, 8, 9) for s in 7:10] == [:complete, :complete, :partial, :unknown]
+    # the grammar has no more programs: size 8 was the last one
+    @test [_size_status(s, 8, 8) for s in 8:9] == [:complete, :unknown]
+    near(sizes; recorded = true, s0 = 4, capped = false) = [_near_status(s, 8, 9, recorded, s0, capped) for s in sizes]
     @test near(3:6) == [:complete, :complete, :complete, :unknown]        # recorded in sizes 4 and 5 only
-    @test near(6:8; s0 = 7) == [:complete, :complete, :not_stored]
-    @test near(8:10; s0 = 8, bound = nothing) == [:complete, :partial, :unknown]
-    @test near(8:10; s0 = nothing, bound = nothing) == [:complete, :partial, :unknown]
+    @test near(7:10; s0 = 8) == [:complete, :complete, :partial, :unknown]
+    @test near(8:10; s0 = nothing) == [:complete, :partial, :unknown]     # none found
     @test near(3:5; capped = true) == [:complete, :partial, :partial]
     @test near(3:5; recorded = false) == [:unknown, :unknown, :unknown]
 end

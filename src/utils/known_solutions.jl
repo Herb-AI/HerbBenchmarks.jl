@@ -150,10 +150,6 @@ solution size + this) and the problems that have them (`problems`, the solved an
 - `size_reached`, `programs` (enumerated in all), `shortest` (the smallest solution size, `nothing` if none),
   `solutions` (stored: those of size `shortest + stored_above_shortest` or less), `solutions_in_complete_sizes` (those
   of them in sizes up to `complete_size`), `solutions_found` (by the run, all sizes);
-- `shortest_bounds`: what is known about the size of the problem's shortest solution, `(at_least, at_most)`. With a
-  solution, both are `shortest`: every smaller program was checked, so it is the shortest there is. Without one,
-  `at_least` is `complete_size + 1` and `at_most` is `nothing`;
-- `near_shortest_bounds`: the same for the shortest near-solution; `nothing` if near-solutions were not recorded;
 - `note`: `"no solution up to size <complete_size>"` for a problem with no solution (a lower bound on its solution
   size), else empty;
 - `examples`; `near_recorded` (false for fewer than 3 examples), `near_solutions` (stored: the same sizes as the
@@ -162,12 +158,14 @@ solution size + this) and the problems that have them (`problems`, the solved an
   stopped at 10^6);
 - `grammar_fingerprint`: of the grammar the rule nodes refer to ([`grammar_fingerprint`](@ref));
 - `sizes`: per program size enumerated (ascending, from the smallest program of the grammar to `size_reached`), a
-  `(size, complete, stored, programs_before, programs, solutions, solutions_status, near_solutions, near_solutions_status)`:
-  `complete` is `size <= complete_size` (all programs of that size enumerated); `stored` says whether the solutions and
-  near-solutions found in that size are stored: all of them or none (`size <= shortest + stored_above_shortest`; always
-  for an unsolved problem); `programs_before` the programs enumerated before this size, `programs` those of this size
-  (all of them if complete, else the ones reached); `solutions` and `near_solutions` the numbers found in it; the two
-  statuses say whether these are all there are, see [`known_solutions_status`](@ref). For
+  `(size, status, stored, programs_before, programs, solutions, near_solutions, near_status)`: `status` is `:complete`
+  if all programs of that size were enumerated (`size <= complete_size`), `:partial` if the time limit stopped the
+  enumeration in it; `stored` says whether the solutions and near-solutions found in that size are stored: all of them
+  or none (`size <= shortest + stored_above_shortest`; always for an unsolved problem); `programs_before` the programs
+  enumerated before this size, `programs` those enumerated of it; `solutions` and `near_solutions` the numbers found in
+  it; `near_status` is as `status` for the near-solutions, or `:unknown` where they were not recorded (see
+  [`known_solutions_status`](@ref)). So `solutions == 0` in every complete size up to `s` means that the shortest
+  solution has more than `s` nodes. For
   example the candidates a search by size checks before the shortest solution's size are `programs_before` of
   `shortest`.
 A `KeyError` if there are none.
@@ -182,61 +180,50 @@ function get_known_solutions_metadata(benchmark::Module, identifier::AbstractStr
     has_known_solutions(benchmark, identifier) || throw(KeyError("$(benchmark) has no known solutions for problem $(identifier)"))
     m = _known_index(benchmark)["problems"][identifier]
     v(k) = isnothing(m[k]) ? nothing : m[k]
-    bound = isnothing(v("shortest")) ? nothing : m["shortest"] + _known_index(benchmark)["stored_above_shortest"]
-    status(size) = _solutions_status(size; complete_size = m["complete_size"], size_reached = m["size_reached"], bound)
-    near_status(size) = _near_solutions_status(size; complete_size = m["complete_size"], size_reached = m["size_reached"], bound,
-                                               recorded = m["near_recorded"], s0 = v("s0"), capped = m["near_capped"])
-    bounds(size) = isnothing(size) ? (at_least = m["complete_size"] + 1, at_most = nothing) : (at_least = size, at_most = size)
-    sizes = [(size = r["size"], complete = r["complete"], stored = r["stored"], programs_before = r["programs_before"], programs = r["programs"],
-              solutions = r["solutions"], solutions_status = status(r["size"]),
-              near_solutions = r["near_solutions"], near_solutions_status = near_status(r["size"])) for r in m["sizes"]]
+    status(size) = _size_status(size, m["complete_size"], m["size_reached"])
+    near_status(size) = _near_status(size, m["complete_size"], m["size_reached"], m["near_recorded"], v("s0"), m["near_capped"])
+    sizes = [(size = r["size"], status = status(r["size"]), stored = r["stored"], programs_before = r["programs_before"],
+              programs = r["programs"], solutions = r["solutions"], near_solutions = r["near_solutions"],
+              near_status = near_status(r["size"])) for r in m["sizes"]]
     return (complete_size = m["complete_size"], size_reached = m["size_reached"], programs = m["programs"],
             solutions = m["solutions"], solutions_found = m["solutions_found"],
             solutions_in_complete_sizes = m["solutions_in_complete_sizes"], shortest = v("shortest"),
-            shortest_bounds = bounds(v("shortest")), near_shortest_bounds = m["near_recorded"] ? bounds(v("s0")) : nothing, note = m["note"],
+            note = m["note"],
             examples = m["examples"], near_recorded = m["near_recorded"], near_solutions = m["near_solutions"],
             near_solutions_found = m["near_solutions_found"], s0 = v("s0"),
             near_capped = m["near_capped"], grammar_fingerprint = m["grammar_fingerprint"], sizes = sizes)
 end
 
-# Whether the stored set of solutions of size `size` is all there is (see `known_solutions_status`). `bound` is the
-# largest size stored (`nothing` without a solution: then nothing was left out).
-function _solutions_status(size::Int; complete_size, size_reached, bound)
-    size > size_reached && return :unknown
-    !isnothing(bound) && size > bound && return :not_stored
-    return size <= complete_size ? :complete : :partial
-end
+# How far the enumeration got in size `size` (see `known_solutions_status`).
+_size_status(size::Int, complete_size, size_reached) =
+    size <= complete_size ? :complete : size <= size_reached ? :partial : :unknown
 
 # The same for the near-solutions, which were recorded only in sizes `s0` and `s0 + 1` (there are none below `s0`).
-function _near_solutions_status(size::Int; complete_size, size_reached, bound, recorded, s0, capped)
-    (!recorded || size > size_reached) && return :unknown
-    !isnothing(s0) && size > s0 + 1 && return :unknown
-    !isnothing(bound) && size > bound && return :not_stored
-    capped && size >= s0 && return :partial
-    return size <= complete_size ? :complete : :partial
+function _near_status(size::Int, complete_size, size_reached, recorded, s0, capped)
+    recorded && (isnothing(s0) || size <= s0 + 1) || return :unknown
+    status = _size_status(size, complete_size, size_reached)
+    return capped && !isnothing(s0) && size >= s0 && status == :complete ? :partial : status
 end
 
 """
     known_solutions_status(benchmark::Module, identifier::AbstractString, size::Int; near = false) -> Symbol
 
-What the stored solutions of problem `identifier` with exactly `size` nodes are (or its near-solutions, with `near`):
-- `:complete`: all there are. Every program of this size was checked; if none is stored, there is none.
-- `:partial`: some. The time limit stopped the enumeration in this size, so there may be more.
-- `:not_stored`: some or all were found, but this size is more than `stored_above_shortest` above the shortest
-  solution's, so they are not stored. How many were found is in `sizes` of [`get_known_solutions_metadata`](@ref).
-- `:unknown`: nothing is known about this size. It was not reached, or near-solutions were not recorded in it (they
-  were recorded only in the two smallest sizes that have one, and not for problems with fewer than 3 examples).
+Whether the solutions found of problem `identifier` with exactly `size` nodes (or its near-solutions, with `near`) are
+all there are:
+- `:complete`: yes, every program of this size was checked. If none was found, there is none.
+- `:partial`: not necessarily, the time limit stopped the enumeration in this size.
+- `:unknown`: the enumeration didn't reach this size, or near-solutions were not recorded in it (they were recorded only
+  in the two smallest sizes that have one, and not for problems with fewer than 3 examples).
 
-Every stored solution is correct, whatever the status. A `KeyError` if the problem has no known solutions.
+So if no size up to `s` has a solution and all of them are complete, the shortest solution has more than `s` nodes.
+Every solution found is correct, whatever the status. Not every one is stored: how many were found in a size, and
+whether they are stored, is in `sizes` of [`get_known_solutions_metadata`](@ref). A `KeyError` if the problem has no
+known solutions.
 """
 function known_solutions_status(benchmark::Module, identifier::AbstractString, size::Int; near::Bool = false)
     m = get_known_solutions_metadata(benchmark, identifier)
-    for r in m.sizes
-        r.size == size && return near ? r.near_solutions_status : r.solutions_status
-    end
-    size > m.size_reached && return :unknown
-    # below the grammar's smallest program: there are no programs of this size
-    return near && !m.near_recorded ? :unknown : :complete
+    return near ? _near_status(size, m.complete_size, m.size_reached, m.near_recorded, m.s0, m.near_capped) :
+           _size_status(size, m.complete_size, m.size_reached)
 end
 
 """
