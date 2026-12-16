@@ -58,6 +58,7 @@ export
     get_known_solutions,
     get_near_solutions,
     get_known_solutions_metadata,
+    known_solutions_status,
     has_known_solutions,
     known_solutions_dir,
     grammar_fingerprint,

@@ -1,22 +1,23 @@
 #=
 Known solutions of a benchmark's problems: programs of the problem's grammar that give the expected output on every
-example, found by exhaustive enumeration (Herb_SandBox #65), up to the shortest solution's size + 2, and the
-near-solutions (correct on all examples but one). The data of a benchmark module `M` is in `known_solutions/` next to `M`'s
+example, up to the shortest solution's size + 2, and the near-solutions (correct on all examples but one). They were
+found by enumerating the grammar with a breadth-first iterator (by size), for about 20 minutes per problem. For which
+sizes they are all of them, and for which only some, is in [`get_known_solutions_metadata`](@ref) and
+[`known_solutions_status`](@ref). The data of a benchmark module `M` is in `known_solutions/` next to `M`'s
 source (e.g. `src/data/Neo_PLDI18/known_solutions/`), loaded lazily:
 
 - `index.json`: per problem the metadata (complete size, counts, s0, note, grammar fingerprint, and per size the
-  programs enumerated and the solutions found), and the versions and generator the solutions were found with;
+  programs enumerated and the solutions found), and a description;
 - `<identifier>.txt.gz`: the solutions in the order found, one per line, `<count>\t<rule node>` (count: programs
-  enumerated up to and including this one, in the generator's order, see below; rule node: `string(::RuleNode)`,
+  enumerated up to and including this one, in the order of the enumeration; rule node: `string(::RuleNode)`,
   e.g. `45{9{35{42{46},46}}}`);
 - `<identifier>.near.txt.gz`: the near-solutions, `<count>\t<failed example (1-based)>\t<rule node>`.
 
-The counts are positions in one enumeration order: Herb_SandBox's `StableBFSIterator` (by size, then shape) on the
-problem's grammar, which is not (yet) HerbSearch's BFS order (Herb_SandBox #51). They are not a general measure of
-how hard a problem is or how soon another search finds a solution.
+The counts are positions in that one enumeration. They are not a general measure of how hard a problem is or how soon
+another search finds a solution.
 
 The solutions are biased toward the easier problems: a problem has them only if its shortest solution size was
-reached within the time limit per problem (19 min), and all those of a size only if that size was enumerated in full
+reached within the time limit, and all those of a size only if that size was enumerated in full
 (see `get_known_solutions_metadata`, `description`); for the others only a lower bound on the solution size is
 known.
 
@@ -141,8 +142,7 @@ end
     get_known_solutions_metadata(benchmark::Module, identifier::AbstractString) -> NamedTuple
 
 For the benchmark: how its known solutions were found and which problems they cover (`description`, with the bias
-toward easier problems), `generator`, `versions`, `time_limit` (seconds per problem), `iterator` (the order the
-counts refer to), `stored_above_shortest` (solutions and near-solutions are stored up to the problem's shortest
+toward easier problems), `stored_above_shortest` (solutions and near-solutions are stored up to the problem's shortest
 solution size + this) and the problems that have them (`problems`, the solved and the unsolved). For one problem:
 - `complete_size`: every program up to this size was enumerated, so for each of these sizes the set of solutions found
   is complete (and reproducible). The time limit stopped the enumeration in the next size, so its set of solutions
@@ -150,6 +150,10 @@ solution size + this) and the problems that have them (`problems`, the solved an
 - `size_reached`, `programs` (enumerated in all), `shortest` (the smallest solution size, `nothing` if none),
   `solutions` (stored: those of size `shortest + stored_above_shortest` or less), `solutions_in_complete_sizes` (those
   of them in sizes up to `complete_size`), `solutions_found` (by the run, all sizes);
+- `shortest_bounds`: what is known about the size of the problem's shortest solution, `(at_least, at_most)`. With a
+  solution, both are `shortest`: every smaller program was checked, so it is the shortest there is. Without one,
+  `at_least` is `complete_size + 1` and `at_most` is `nothing`;
+- `near_shortest_bounds`: the same for the shortest near-solution; `nothing` if near-solutions were not recorded;
 - `note`: `"no solution up to size <complete_size>"` for a problem with no solution (a lower bound on its solution
   size), else empty;
 - `examples`; `near_recorded` (false for fewer than 3 examples), `near_solutions` (stored: the same sizes as the
@@ -158,9 +162,11 @@ solution size + this) and the problems that have them (`problems`, the solved an
   stopped at 10^6);
 - `grammar_fingerprint`: of the grammar the rule nodes refer to ([`grammar_fingerprint`](@ref));
 - `sizes`: per program size enumerated (ascending, from the smallest program of the grammar to `size_reached`), a
-  `(size, complete, programs_before, programs, solutions, solutions_stored, near_solutions, near_solutions_stored)`:
-  `complete` is `size <= complete_size` (all programs of that size enumerated);
-  `programs_before` the programs enumerated before this size (in the generator's order), `programs` those of this
+  `(size, complete, programs_before, programs, solutions, solutions_stored, solutions_status, near_solutions,
+  near_solutions_stored, near_solutions_status)`: `complete` is `size <= complete_size` (all programs of that size
+  enumerated); the two statuses say whether the stored set of that size is all there is, see
+  [`known_solutions_status`](@ref);
+  `programs_before` the programs enumerated before this size, `programs` those of this
   size (all of them if complete, else the ones reached), `solutions` and `near_solutions` those found in it,
   `solutions_stored` and `near_solutions_stored` those stored (all found in the size, or 0 above the bound). For
   example the candidates a search by size checks before the shortest solution's size are `programs_before` of
@@ -169,9 +175,7 @@ A `KeyError` if there are none.
 """
 function get_known_solutions_metadata(benchmark::Module)
     idx = _known_index(benchmark)
-    return (description = idx["description"], generator = idx["generator"], versions = idx["versions"],
-            time_limit = idx["time_limit"], iterator = idx["iterator"],
-            stored_above_shortest = idx["stored_above_shortest"],
+    return (description = idx["description"], stored_above_shortest = idx["stored_above_shortest"],
             problems = sort(collect(keys(idx["problems"]))))
 end
 
@@ -179,15 +183,62 @@ function get_known_solutions_metadata(benchmark::Module, identifier::AbstractStr
     has_known_solutions(benchmark, identifier) || throw(KeyError("$(benchmark) has no known solutions for problem $(identifier)"))
     m = _known_index(benchmark)["problems"][identifier]
     v(k) = isnothing(m[k]) ? nothing : m[k]
+    bound = isnothing(v("shortest")) ? nothing : m["shortest"] + _known_index(benchmark)["stored_above_shortest"]
+    status(size) = _solutions_status(size; complete_size = m["complete_size"], size_reached = m["size_reached"], bound)
+    near_status(size) = _near_solutions_status(size; complete_size = m["complete_size"], size_reached = m["size_reached"], bound,
+                                               recorded = m["near_recorded"], s0 = v("s0"), capped = m["near_capped"])
+    bounds(size) = isnothing(size) ? (at_least = m["complete_size"] + 1, at_most = nothing) : (at_least = size, at_most = size)
     sizes = [(size = r["size"], complete = r["complete"], programs_before = r["programs_before"], programs = r["programs"],
               solutions = r["solutions"], solutions_stored = r["solutions_stored"],
-              near_solutions = r["near_solutions"], near_solutions_stored = r["near_solutions_stored"]) for r in m["sizes"]]
+              solutions_status = status(r["size"]), near_solutions = r["near_solutions"],
+              near_solutions_stored = r["near_solutions_stored"], near_solutions_status = near_status(r["size"])) for r in m["sizes"]]
     return (complete_size = m["complete_size"], size_reached = m["size_reached"], programs = m["programs"],
             solutions = m["solutions"], solutions_found = m["solutions_found"],
-            solutions_in_complete_sizes = m["solutions_in_complete_sizes"], shortest = v("shortest"), note = m["note"],
+            solutions_in_complete_sizes = m["solutions_in_complete_sizes"], shortest = v("shortest"),
+            shortest_bounds = bounds(v("shortest")), near_shortest_bounds = m["near_recorded"] ? bounds(v("s0")) : nothing, note = m["note"],
             examples = m["examples"], near_recorded = m["near_recorded"], near_solutions = m["near_solutions"],
             near_solutions_found = m["near_solutions_found"], s0 = v("s0"),
             near_capped = m["near_capped"], grammar_fingerprint = m["grammar_fingerprint"], sizes = sizes)
+end
+
+# Whether the stored set of solutions of size `size` is all there is (see `known_solutions_status`). `bound` is the
+# largest size stored (`nothing` without a solution: then nothing was left out).
+function _solutions_status(size::Int; complete_size, size_reached, bound)
+    size > size_reached && return :unknown
+    !isnothing(bound) && size > bound && return :not_stored
+    return size <= complete_size ? :complete : :partial
+end
+
+# The same for the near-solutions, which were recorded only in sizes `s0` and `s0 + 1` (there are none below `s0`).
+function _near_solutions_status(size::Int; complete_size, size_reached, bound, recorded, s0, capped)
+    (!recorded || size > size_reached) && return :unknown
+    !isnothing(s0) && size > s0 + 1 && return :unknown
+    !isnothing(bound) && size > bound && return :not_stored
+    capped && size >= s0 && return :partial
+    return size <= complete_size ? :complete : :partial
+end
+
+"""
+    known_solutions_status(benchmark::Module, identifier::AbstractString, size::Int; near = false) -> Symbol
+
+What the stored solutions of problem `identifier` with exactly `size` nodes are (or its near-solutions, with `near`):
+- `:complete`: all there are. Every program of this size was checked; if none is stored, there is none.
+- `:partial`: some. The time limit stopped the enumeration in this size, so there may be more.
+- `:not_stored`: some or all were found, but this size is more than `stored_above_shortest` above the shortest
+  solution's, so they are not stored. How many were found is in `sizes` of [`get_known_solutions_metadata`](@ref).
+- `:unknown`: nothing is known about this size. It was not reached, or near-solutions were not recorded in it (they
+  were recorded only in the two smallest sizes that have one, and not for problems with fewer than 3 examples).
+
+Every stored solution is correct, whatever the status. A `KeyError` if the problem has no known solutions.
+"""
+function known_solutions_status(benchmark::Module, identifier::AbstractString, size::Int; near::Bool = false)
+    m = get_known_solutions_metadata(benchmark, identifier)
+    for r in m.sizes
+        r.size == size && return near ? r.near_solutions_status : r.solutions_status
+    end
+    size > m.size_reached && return :unknown
+    # below the grammar's smallest program: there are no programs of this size
+    return near && !m.near_recorded ? :unknown : :complete
 end
 
 """
@@ -250,9 +301,8 @@ found (by size). Solutions are stored up to the shortest solution's size + 2 (`s
 them, the set of solutions is complete. `include_partial_size = true` adds the size in which the time limit stopped
 the enumeration: correct solutions too, but there may be more of that size, and which ones were found depends on the
 machine. `max_above_shortest = k` keeps sizes up to the shortest solution's size + k; `max_size` is an absolute bound. With `with_counts`, a
-vector of `(count, rulenode)`: count is the number of programs enumerated up to and including this one, in
-Herb_SandBox's `StableBFSIterator` order on this grammar (by size, then shape; not HerbSearch's BFS order, see
-Herb_SandBox #51), so a position in that one enumeration, not a general measure. Empty for a problem with no
+vector of `(count, rulenode)`: count is the number of programs enumerated up to and including this one, so a position
+in that one enumeration, not a general measure. Empty for a problem with no
 solution (see its `note`), and by default also for one whose shortest solution size was reached but not enumerated
 in full (`shortest > complete_size`; pass `include_partial_size = true`). A `KeyError` if the problem has no known solutions; an error if its grammar has changed since
 (`check_grammar`).
@@ -276,8 +326,7 @@ output or an exception on it), as `(rulenode, failed_example)` (1-based), or wit
 failed_example)`, in the order found. They were recorded only in the two smallest sizes that have one (`s0` and
 `s0 + 1`), are stored up to the shortest solution's size + 2 (as the solutions; for an unsolved problem, all of them),
 and not recorded for problems with fewer than 3 examples (empty; see `near_recorded`). `failed_example = i` keeps
-those failing example `i`. The size keywords and the counts as [`get_known_solutions`](@ref) (the counts in the same
-`StableBFSIterator` order), `max_above_shortest` from `s0`.
+those failing example `i`. The size keywords and the counts as [`get_known_solutions`](@ref), `max_above_shortest` from `s0`.
 """
 function get_near_solutions(benchmark::Module, identifier::AbstractString; failed_example::Union{Int, Nothing} = nothing,
                             max_above_shortest::Union{Int, Nothing} = nothing, max_size::Union{Int, Nothing} = nothing,
